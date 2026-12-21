@@ -37,7 +37,7 @@ describe("cli integration", () => {
       ),
     );
 
-    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234"], {
+    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234", "--auth"], {
       env,
       stdout: stdout as never,
       stderr: stderr as never,
@@ -64,7 +64,7 @@ describe("cli integration", () => {
       ),
     );
 
-    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234"], {
+    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234", "--auth"], {
       env,
       stdout: stdout as never,
       stderr: stderr as never,
@@ -228,7 +228,7 @@ describe("cli integration", () => {
       ),
     );
 
-    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234"], {
+    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234", "--auth"], {
       env: {
         HOME: tempDir,
         AEMDM_IMS_TOKEN: "test-token",
@@ -255,7 +255,7 @@ describe("cli integration", () => {
       }),
     );
 
-    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234", "--metadata"], {
+    const exitCode = await runCli(["asset", "get", "urn:aaid:aem:1234", "--metadata", "--auth"], {
       env,
       stdout: stdout as never,
       stderr: stderr as never,

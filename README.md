@@ -53,10 +53,12 @@ npx aemdm asset get urn:aaid:aem:1234 \
 npx aemdm asset get urn:aaid:aem:1234 --metadata
 ```
 
-If an IMS token is available, `--metadata` returns the full metadata document from the metadata endpoint. Without authentication, it returns a smaller public JSON object based on the asset response headers:
+`asset get` is anonymous by default: it never sends an IMS token unless you pass `--auth` (use `AEMDM_IMS_TOKEN` or the saved profile token) or `--ims-token <token>`.
+
+With authentication, `--metadata` returns the full metadata document from the metadata endpoint. Without authentication, it returns a smaller public JSON object based on the asset response headers:
 
 ```bash
-npx aemdm asset get urn:aaid:aem:1234 --metadata --ims-token "$AEMDM_IMS_TOKEN"
+npx aemdm asset get urn:aaid:aem:1234 --metadata --auth
 ```
 
 ### Original binary
@@ -73,6 +75,28 @@ Public assets can also be downloaded without passing a token:
 ```bash
 npx aemdm asset get urn:aaid:aem:1234 --binary --output ./asset.bin
 ```
+
+### Delivery tokens
+
+Generate a signed, time-limited token for a user ([`generateToken`](https://developer.adobe.com/experience-cloud/experience-manager-apis/api/stable/assets/delivery/#operation/generateToken)). This needs an IMS token from someone in the AEM administrators product profile for the environment. The CLI sends the token in the `X-Adobe-Subject-Token` request header. The image route returns 404 if you add `?token=` to the URL, so it never does. When printing a URL, it writes the header line to stderr.
+
+```bash
+# Token restricted to one asset, issued for a specific user
+npx aemdm token generate \
+  --asset-id urn:aaid:aem:1234 \
+  --subject-id user123 --username jane --group red-team \
+  --attribute department=Engineering \
+  --valid-for 900 --json
+
+# Generate an asset-scoped token and download with it
+npx aemdm asset get urn:aaid:aem:1234 --format webp --auth --generate-token --subject-id user123 \
+  --binary --output ./asset.webp
+
+# Use a token you already have
+npx aemdm asset get urn:aaid:aem:1234 --format webp --token "$TOKEN" --binary --output ./asset.webp
+```
+
+If you don't pass `--asset-id`, the token is repository-wide. `--subject-id` is required: although the API spec marks it optional, the service rejects requests without it. `--valid-for` must be from 1 to 3599 seconds; the default is 300.
 
 ### Search
 

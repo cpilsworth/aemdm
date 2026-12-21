@@ -34,6 +34,12 @@ import {
   type SearchResponse,
 } from "./lib/search.js";
 import {
+  SUBJECT_TOKEN_HEADER,
+  buildTokenRequest,
+  generateToken,
+  tokenExpiry,
+} from "./lib/token.js";
+import {
   formatSearchResults,
   writeBinaryOutput,
   writeJson,
@@ -69,6 +75,26 @@ type AssetGetOptions = {
   metadata?: boolean;
   imsToken?: string;
   mimeType?: string;
+  auth?: boolean;
+  token?: string;
+  generateToken?: boolean;
+  subjectId?: string;
+  username?: string;
+  group?: string[];
+  attribute?: string[];
+  validFor?: number;
+};
+
+type TokenGenerateOptions = {
+  bucket?: string;
+  imsToken?: string;
+  assetId?: string[];
+  subjectId?: string;
+  username?: string;
+  group?: string[];
+  attribute?: string[];
+  validFor?: number;
+  json?: boolean;
 };
 
 type SearchOptions = {
@@ -126,8 +152,42 @@ const assetGetSchema = z
     metadata: z.boolean().default(false),
     imsToken: z.string().optional(),
     mimeType: z.string().optional(),
+    auth: z.boolean().default(false),
+    token: z.string().optional(),
+    generateToken: z.boolean().default(false),
+    subjectId: z.string().optional(),
+    username: z.string().optional(),
+    group: z.array(z.string()).default([]),
+    attribute: z.array(z.string()).default([]),
+    validFor: z.number().int().optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.token && value.generateToken) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "--token and --generate-token cannot be used together.",
+        path: ["token"],
+      });
+    }
+
+    if ((value.token || value.generateToken) && value.metadata) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "--token and --generate-token cannot be used with --metadata.",
+        path: ["token"],
+      });
+    }
+
+    const subjectFlags = value.subjectId !== undefined || value.username !== undefined ||
+      value.group.length > 0 || value.attribute.length > 0 || value.validFor !== undefined;
+    if (subjectFlags && !value.generateToken) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "--subject-id, --username, --group, --attribute, and --valid-for require --generate-token.",
+        path: ["generateToken"],
+      });
+    }
+
     if (value.metadata && value.output) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -275,7 +335,14 @@ async function handleAssetGet(
   const parsed = parseWithSchema(assetGetSchema, options);
   const profile = await readProfileConfig(runtime.env);
   const baseUrl = resolveBucket(parsed.bucket, runtime.env, profile.bucket);
-  const imsToken = resolveOptionalImsToken(parsed.imsToken, runtime.env, profile.imsToken);
+  // Asset delivery is anonymous by default. An IMS token is only used when
+  // passed explicitly with --ims-token, or when --auth opts in to the
+  // AEMDM_IMS_TOKEN env var / saved profile token.
+  const imsToken = parsed.imsToken ??
+    (parsed.auth ? resolveOptionalImsToken(undefined, runtime.env, profile.imsToken) : undefined);
+  if (parsed.auth && !imsToken) {
+    throw new CliError("--auth was given but no IMS token was found. Use --ims-token, set AEMDM_IMS_TOKEN, or save one with `aemdm --ims-token <token>`.");
+  }
   const dimensions = resolveDimensions(parsed.size, parsed.width, parsed.height);
 
   verbose(runtime, `bucket: ${baseUrl}`);
@@ -310,7 +377,7 @@ async function handleAssetGet(
     } else {
       throw new CliError(
         "Cannot determine asset type without authentication. " +
-        "Provide --format for images, --original for documents, or --ims-token to auto-detect.",
+        "Provide --format for images, --original for documents, --mime-type, or --auth / --ims-token to auto-detect.",
       );
     }
   }
@@ -327,16 +394,73 @@ async function handleAssetGet(
     mimeType,
   });
 
+  let deliveryToken = parsed.token;
+  if (parsed.generateToken) {
+    if (!imsToken) {
+      throw new CliError("--generate-token requires an IMS token. Use --ims-token <token>, or --auth to use AEMDM_IMS_TOKEN / the saved profile token.");
+    }
+    const tokenBody = buildTokenRequest({
+      assetIds: [assetId],
+      subjectId: parsed.subjectId,
+      username: parsed.username,
+      groups: parsed.group,
+      attributes: parsed.attribute,
+      validFor: parsed.validFor,
+    });
+    verbose(runtime, `token:  POST ${baseUrl}/token`);
+    const generated = await generateToken(baseUrl, imsToken, tokenBody, runtime.fetchImpl);
+    verbose(runtime, `token expires: ${tokenExpiry(generated) ?? "unknown"}`);
+    deliveryToken = generated.token;
+  }
+
+  // Delivery tokens are sent in the X-Adobe-Subject-Token header. The image
+  // route rejects a `token` query parameter (HTTP 404), so it is never added
+  // to the URL.
   if (!parsed.binary) {
     writeLine(runtime.stdout, url);
+    if (deliveryToken) {
+      writeLine(runtime.stderr, `${SUBJECT_TOKEN_HEADER}: ${deliveryToken}`);
+    }
     return;
   }
 
   const response = await request(url, {
-    imsToken,
+    imsToken: deliveryToken ? undefined : imsToken,
+    headers: deliveryToken ? { [SUBJECT_TOKEN_HEADER]: deliveryToken } : undefined,
     fetchImpl: runtime.fetchImpl,
   });
   await writeBinaryOutput(response, parsed.output!, runtime.stdout);
+}
+
+async function handleTokenGenerate(options: TokenGenerateOptions, runtime: Runtime): Promise<void> {
+  const profile = await readProfileConfig(runtime.env);
+  const baseUrl = resolveBucket(options.bucket, runtime.env, profile.bucket);
+  const imsToken = resolveOptionalImsToken(options.imsToken, runtime.env, profile.imsToken);
+  if (!imsToken) {
+    throw new CliError("Missing IMS token. Use --ims-token or set AEMDM_IMS_TOKEN.");
+  }
+
+  const body = buildTokenRequest({
+    assetIds: options.assetId,
+    subjectId: options.subjectId,
+    username: options.username,
+    groups: options.group,
+    attributes: options.attribute,
+    validFor: options.validFor,
+  });
+
+  verbose(runtime, `bucket: ${baseUrl}`);
+  verbose(runtime, `token:  POST ${baseUrl}/token`);
+  verbose(runtime, `scope:  ${body.assetIds ? body.assetIds.join(", ") : "repository-wide"}`);
+
+  const response = await generateToken(baseUrl, imsToken, body, runtime.fetchImpl);
+  if (options.json) {
+    writeJson(runtime.stdout, response);
+    return;
+  }
+
+  writeLine(runtime.stdout, response.token);
+  verbose(runtime, `expires: ${tokenExpiry(response) ?? "unknown"}`);
 }
 
 async function buildSearchBody(parsed: z.infer<typeof searchSchema>) {
@@ -514,8 +638,10 @@ Bucket:
        This writes to ~/.aemdm/config.json and is used when no flag or env var is set.
 
 Authentication:
+  asset get is anonymous by default and never sends an IMS token unless you pass
+  --auth (use AEMDM_IMS_TOKEN or the saved profile token) or --ims-token <token>.
   Public asset URLs and basic metadata (HEAD-based) require no authentication.
-  Full metadata, binary downloads, and search require an IMS bearer token:
+  Full metadata, restricted assets, token generation, and search need an IMS token:
     1. --ims-token <token>  (per-command flag)
     2. AEMDM_IMS_TOKEN environment variable
     3. Save a default:  aemdm --ims-token <token>
@@ -530,6 +656,8 @@ Examples:
   aemdm asset get urn:aaid:aem:1234                      Print delivery URL
   aemdm asset get urn:aaid:aem:1234 --format webp        Print URL with format
   aemdm asset get urn:aaid:aem:1234 --metadata            Fetch asset metadata
+  aemdm token generate --asset-id urn:aaid:aem:1234 --subject-id user123
+                                                         Generate a user delivery token
   aemdm search --text "hero banner"                      Search by text
   aemdm search --text "logo" --first-url --format png    Search and get URL`)
     .configureOutput({
@@ -550,11 +678,35 @@ Examples:
     .option("--binary", "Fetch the binary instead of printing the URL")
     .option("--output <file>", "Output file path for --binary. Use - for stdout")
     .option("--metadata", "Fetch metadata JSON instead of building a URL")
-    .option("--ims-token <token>", "IMS bearer token for metadata or binary requests")
+    .option("--auth", "Authenticate with AEMDM_IMS_TOKEN or the saved profile IMS token (default: anonymous)")
+    .option("--ims-token <token>", "IMS bearer token to authenticate with (implies --auth)")
     .option("--mime-type <type>", "Asset MIME type (skips metadata lookup for route detection)")
+    .option("--token <token>", "Send an existing delivery token in the X-Adobe-Subject-Token header")
+    .option("--generate-token", "Generate an asset-scoped delivery token (needs --auth or --ims-token) and send it in the X-Adobe-Subject-Token header")
+    .option("--subject-id <id>", "Subject (user) ID for --generate-token")
+    .option("--username <name>", "Subject username for --generate-token")
+    .option("--group <group>", "Subject group for --generate-token (repeatable)", collectValues, [])
+    .option("--attribute <key=value>", "Subject ABAC attribute for --generate-token (repeatable)", collectValues, [])
+    .option("--valid-for <seconds>", "Token validity in seconds (1-3599, default 300)", numberOption("--valid-for"))
     .action((assetId: string, options: AssetGetOptions, cmd: Command) =>
       handleAssetGet(assetId, { ...cmd.parent!.opts(), ...options }, runtime),
     );
+
+  program
+    .command("token")
+    .description("Delivery token operations")
+    .command("generate")
+    .description("Generate a subject token for asset delivery (POST /adobe/assets/token)")
+    .option("--bucket <bucket-or-url>", "Bucket host or full bucket URL")
+    .option("--ims-token <token>", "IMS bearer token of an AEM administrator")
+    .option("--asset-id <id>", "Restrict the token to this asset (repeatable, max 10)", collectValues, [])
+    .option("--subject-id <id>", "Subject (user) ID the token is issued for (required)")
+    .option("--username <name>", "Subject username")
+    .option("--group <group>", "Subject group (repeatable)", collectValues, [])
+    .option("--attribute <key=value>", "Subject ABAC attribute (repeatable)", collectValues, [])
+    .option("--valid-for <seconds>", "Token validity in seconds (1-3599, default 300)", numberOption("--valid-for"))
+    .option("--json", "Print the token and expiry as JSON")
+    .action((options: TokenGenerateOptions) => handleTokenGenerate(options, runtime));
 
   configureCommonDeliveryOptions(
     program.command("search").description("Search assets and optionally resolve the first result"),
@@ -598,8 +750,10 @@ Bucket configuration (pick one):
   This writes to ~/.aemdm/config.json and is used when no flag or env var is set.
 
 Authentication:
+- asset get is anonymous by default. It only sends an IMS token with --auth
+  (uses AEMDM_IMS_TOKEN or the saved profile token) or --ims-token <token>.
 - Public asset URLs and basic metadata (HEAD-based) require no authentication.
-- Full metadata, binary downloads, and search require an IMS bearer token (pick one):
+- Full metadata, restricted assets, token generation, and search need an IMS token (pick one):
   1. --ims-token <token>  (per-command flag)
   2. AEMDM_IMS_TOKEN environment variable
   3. Save a default: aemdm --ims-token <token>
@@ -615,7 +769,7 @@ URL format:
 - Use --seo-name to set a custom SEO-friendly name segment.
 
 Route detection:
-- When authenticated, asset get auto-detects the MIME type via the metadata endpoint.
+- With --auth or --ims-token, asset get auto-detects the MIME type via the metadata endpoint.
   Images get the /as/<seoName>.<format> route; documents/video get /original/as/<seoName>.
 - When unauthenticated, you must specify --format (for images) or --original (for documents).
 - Use --mime-type <type> to skip the metadata lookup when you already know the type
@@ -637,6 +791,16 @@ Asset URL examples:
 - aemdm asset get urn:aaid:aem:1234 --metadata
 - aemdm asset get urn:aaid:aem:1234 --metadata --ims-token <token>
 - aemdm asset get urn:aaid:aem:1234 --mime-type application/pdf
+
+Delivery tokens (for restricted assets, on behalf of a user):
+- aemdm token generate --asset-id urn:aaid:aem:1234 --subject-id user123 --group team-a
+- aemdm token generate --subject-id user123 --json --valid-for 900   (repository-wide token)
+- aemdm asset get urn:aaid:aem:1234 --format webp --auth --generate-token --subject-id user123
+- aemdm asset get urn:aaid:aem:1234 --format webp --token <token>
+- Token generation needs an IMS token for an AEM administrator.
+- The token is sent in the X-Adobe-Subject-Token header (the image route rejects ?token=).
+  Without --binary, the URL goes to stdout and the header line to stderr.
+- --subject-id is required by the token service.
 
 Search examples:
 - aemdm search --text "hero banner"
