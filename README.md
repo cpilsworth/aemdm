@@ -78,6 +78,8 @@ npx aemdm asset get urn:aaid:aem:1234 --binary --output ./asset.bin
 
 ### Delivery tokens
 
+Delivery tokens give a specific user time-limited access to assets that aren't publicly available. Requests for such assets without a valid token should be refused, and the token identifies the user (and their groups and attributes) to the delivery service. Public assets don't need one, and the service doesn't check the token for them.
+
 Generate a signed, time-limited token for a user ([`generateToken`](https://developer.adobe.com/experience-cloud/experience-manager-apis/api/stable/assets/delivery/#operation/generateToken)). This needs an IMS token from someone in the AEM administrators product profile for the environment. The CLI sends the token in the `X-Adobe-Subject-Token` request header. The image route returns 404 if you add `?token=` to the URL, so it never does. When printing a URL, it writes the header line to stderr.
 
 ```bash
