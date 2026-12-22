@@ -10,6 +10,11 @@ export class CliError extends Error {
   }
 }
 
+// Delivery URLs can carry an access token, which must not reach error output.
+export function redactUrl(url: string): string {
+  return url.replace(/([?&]token=)[^&#]*/gi, "$1<redacted>");
+}
+
 export class HttpError extends CliError {
   readonly status: number;
   readonly statusText: string;
@@ -18,11 +23,12 @@ export class HttpError extends CliError {
 
   constructor(response: Response, url: string, responseBody: string) {
     const detail = responseBody ? `\n${responseBody}` : "";
-    super(`HTTP ${response.status} ${response.statusText} for ${url}${detail}`, 1);
+    const safeUrl = redactUrl(url);
+    super(`HTTP ${response.status} ${response.statusText} for ${safeUrl}${detail}`, 1);
     this.name = "HttpError";
     this.status = response.status;
     this.statusText = response.statusText;
-    this.url = url;
+    this.url = safeUrl;
     this.responseBody = responseBody;
   }
 }

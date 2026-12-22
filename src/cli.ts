@@ -23,6 +23,7 @@ import {
 } from "./lib/config.js";
 import {
   buildAssetUrl,
+  withDeliveryToken,
   buildMetadataUrl,
   deliveryFormatSchema,
   resolveDimensions,
@@ -34,7 +35,7 @@ import {
   type SearchResponse,
 } from "./lib/search.js";
 import {
-  SUBJECT_TOKEN_HEADER,
+  bareImsGroupIds,
   buildTokenRequest,
   generateToken,
   tokenExpiry,
@@ -327,6 +328,12 @@ function parseWithSchema<T>(schema: z.ZodType<T>, options: unknown): T {
   return result.data;
 }
 
+function warnBareGroupIds(groups: string[] | undefined, runtime: Runtime): void {
+  for (const group of bareImsGroupIds(groups)) {
+    writeLine(runtime.stderr, `warning: --group ${group} looks like an IMS group ID without its org. Use <orgId>@AdobeOrg:${group}.`);
+  }
+}
+
 async function handleAssetGet(
   assetId: string,
   options: AssetGetOptions,
@@ -399,6 +406,7 @@ async function handleAssetGet(
     if (!imsToken) {
       throw new CliError("--generate-token requires an IMS token. Use --ims-token <token>, or --auth to use AEMDM_IMS_TOKEN / the saved profile token.");
     }
+    warnBareGroupIds(parsed.group, runtime);
     const tokenBody = buildTokenRequest({
       assetIds: [assetId],
       subjectId: parsed.subjectId,
@@ -413,20 +421,16 @@ async function handleAssetGet(
     deliveryToken = generated.token;
   }
 
-  // Delivery tokens are sent in the X-Adobe-Subject-Token header. The image
-  // route rejects a `token` query parameter (HTTP 404), so it is never added
-  // to the URL.
+  const deliveryUrl = deliveryToken ? withDeliveryToken(url, deliveryToken) : url;
+
   if (!parsed.binary) {
-    writeLine(runtime.stdout, url);
-    if (deliveryToken) {
-      writeLine(runtime.stderr, `${SUBJECT_TOKEN_HEADER}: ${deliveryToken}`);
-    }
+    writeLine(runtime.stdout, deliveryUrl);
     return;
   }
 
-  const response = await request(url, {
+  // A delivery token identifies its own subject, so the IMS token is not sent with it.
+  const response = await request(deliveryUrl, {
     imsToken: deliveryToken ? undefined : imsToken,
-    headers: deliveryToken ? { [SUBJECT_TOKEN_HEADER]: deliveryToken } : undefined,
     fetchImpl: runtime.fetchImpl,
   });
   await writeBinaryOutput(response, parsed.output!, runtime.stdout);
@@ -440,6 +444,7 @@ async function handleTokenGenerate(options: TokenGenerateOptions, runtime: Runti
     throw new CliError("Missing IMS token. Use --ims-token or set AEMDM_IMS_TOKEN.");
   }
 
+  warnBareGroupIds(options.group, runtime);
   const body = buildTokenRequest({
     assetIds: options.assetId,
     subjectId: options.subjectId,
@@ -681,11 +686,11 @@ Examples:
     .option("--auth", "Authenticate with AEMDM_IMS_TOKEN or the saved profile IMS token (default: anonymous)")
     .option("--ims-token <token>", "IMS bearer token to authenticate with (implies --auth)")
     .option("--mime-type <type>", "Asset MIME type (skips metadata lookup for route detection)")
-    .option("--token <token>", "Send an existing delivery token in the X-Adobe-Subject-Token header")
-    .option("--generate-token", "Generate an asset-scoped delivery token (needs --auth or --ims-token) and send it in the X-Adobe-Subject-Token header")
+    .option("--token <token>", "Add an existing delivery token to the URL as ?token=sd:<token>")
+    .option("--generate-token", "Generate an asset-scoped delivery token (needs --auth or --ims-token) and add it to the URL")
     .option("--subject-id <id>", "Subject (user) ID for --generate-token")
     .option("--username <name>", "Subject username for --generate-token")
-    .option("--group <group>", "Subject group for --generate-token (repeatable)", collectValues, [])
+    .option("--group <group>", "Subject group for --generate-token; IMS groups as <orgId>:<groupId> (repeatable)", collectValues, [])
     .option("--attribute <key=value>", "Subject ABAC attribute for --generate-token (repeatable)", collectValues, [])
     .option("--valid-for <seconds>", "Token validity in seconds (1-3599, default 300)", numberOption("--valid-for"))
     .action((assetId: string, options: AssetGetOptions, cmd: Command) =>
@@ -702,7 +707,7 @@ Examples:
     .option("--asset-id <id>", "Restrict the token to this asset (repeatable, max 10)", collectValues, [])
     .option("--subject-id <id>", "Subject (user) ID the token is issued for (required)")
     .option("--username <name>", "Subject username")
-    .option("--group <group>", "Subject group (repeatable)", collectValues, [])
+    .option("--group <group>", "Subject group; IMS groups as <orgId>:<groupId> (repeatable)", collectValues, [])
     .option("--attribute <key=value>", "Subject ABAC attribute (repeatable)", collectValues, [])
     .option("--valid-for <seconds>", "Token validity in seconds (1-3599, default 300)", numberOption("--valid-for"))
     .option("--json", "Print the token and expiry as JSON")
@@ -798,8 +803,9 @@ Delivery tokens (for restricted assets, on behalf of a user):
 - aemdm asset get urn:aaid:aem:1234 --format webp --auth --generate-token --subject-id user123
 - aemdm asset get urn:aaid:aem:1234 --format webp --token <token>
 - Token generation needs an IMS token for an AEM administrator.
-- The token is sent in the X-Adobe-Subject-Token header (the image route rejects ?token=).
-  Without --binary, the URL goes to stdout and the header line to stderr.
+- IMS groups must be written as <orgId>:<groupId>, e.g. --group 0123456789ABCDEF@AdobeOrg:123456.
+- The token is added to the URL as ?token=sd:<token>. Anyone holding that URL can use it
+  until it expires, so keep --valid-for short and do not log it.
 - --subject-id is required by the token service.
 
 Search examples:

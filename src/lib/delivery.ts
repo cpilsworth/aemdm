@@ -79,6 +79,16 @@ export function buildMetadataUrl(baseUrl: string, assetId: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/${assetId}/metadata`;
 }
 
+// Delivery reads a generated token from the `token` query parameter, and only
+// with the `sd:` prefix. Image routes ignore the X-Adobe-Subject-Token header.
+const DELIVERY_TOKEN_PREFIX = "sd:";
+
+export function withDeliveryToken(url: string, token: string): string {
+  const value = token.startsWith(DELIVERY_TOKEN_PREFIX) ? token : `${DELIVERY_TOKEN_PREFIX}${token}`;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}token=${encodeURIComponent(value)}`;
+}
+
 export function buildAssetUrl(baseUrl: string, options: DeliveryOptions): string {
   const seoName = options.seoName ?? DEFAULT_SEO_NAME;
   const normalizedBase = baseUrl.replace(/\/+$/, "");
