@@ -76,6 +76,21 @@ Public assets can also be downloaded without passing a token:
 npx aemdm asset get urn:aaid:aem:1234 --binary --output ./asset.bin
 ```
 
+### Restricted assets
+
+Approved assets are public on delivery unless access to them has been restricted. Restrictions are set up in AEM as a Cloud Service, not with this CLI:
+
+- **IMS users and groups:** metadata on the asset, set on the author service, says who may load it. This is not self-service; Adobe Support helps configure it.
+- **Attribute-based access control (ABAC):** rules give user groups access to assets whose metadata matches. It is a limited availability feature, enabled through a support ticket.
+- **On and off times:** asset properties that control when an asset is delivered at all.
+
+A request that isn't allowed to see an asset gets `404`, the same as for an asset that doesn't exist. To load a restricted asset, either use your own IMS token (`--auth` with `--binary`) or a [delivery token](#delivery-tokens).
+
+Adobe documentation:
+
+- [Restrict delivery of assets with Dynamic Media with OpenAPI capabilities](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/assets/dynamicmedia/dynamic-media-open-apis/restrict-assets-delivery)
+- [ABAC for Dynamic Media with OpenAPI (2026.2.0 release notes)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/release-notes/release-notes/2026/2026-2-0)
+
 ### Delivery tokens
 
 Delivery tokens give a specific user time-limited access to assets that aren't publicly available. Requests for such assets without a valid token should be refused, and the token identifies the user (and their groups and attributes) to the delivery service. Public assets don't need one; adding an invalid or expired token to a public asset's URL makes that request fail too.
