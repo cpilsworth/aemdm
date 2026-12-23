@@ -76,17 +76,36 @@ Public assets can also be downloaded without passing a token:
 npx aemdm asset get urn:aaid:aem:1234 --binary --output ./asset.bin
 ```
 
+### Restricted assets
+
+Approved assets are public on delivery unless access to them has been restricted. Restrictions are set up in AEM as a Cloud Service, not with this CLI:
+
+- **IMS users and groups:** metadata on the asset, set on the author service, says who may load it. This is not self-service; Adobe Support helps configure it.
+- **Attribute-based access control (ABAC):** rules give user groups access to assets whose metadata matches. It is a limited availability feature, enabled through a support ticket.
+- **On and off times:** asset properties that control when an asset is delivered at all.
+
+A request that isn't allowed to see an asset gets `404`, the same as for an asset that doesn't exist. To load a restricted asset, either use your own IMS token (`--auth` with `--binary`) or a [delivery token](#delivery-tokens).
+
+Adobe documentation:
+
+- [Restrict delivery of assets with Dynamic Media with OpenAPI capabilities](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/assets/dynamicmedia/dynamic-media-open-apis/restrict-assets-delivery)
+- [ABAC for Dynamic Media with OpenAPI (2026.2.0 release notes)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/release-notes/release-notes/2026/2026-2-0)
+
 ### Delivery tokens
 
-Delivery tokens give a specific user time-limited access to assets that aren't publicly available. Requests for such assets without a valid token should be refused, and the token identifies the user (and their groups and attributes) to the delivery service. Public assets don't need one, and the service doesn't check the token for them.
+Delivery tokens give a specific user time-limited access to assets that aren't publicly available. Requests for such assets without a valid token should be refused, and the token identifies the user (and their groups and attributes) to the delivery service. Public assets don't need one; adding an invalid or expired token to a public asset's URL makes that request fail too.
 
-Generate a signed, time-limited token for a user ([`generateToken`](https://developer.adobe.com/experience-cloud/experience-manager-apis/api/stable/assets/delivery/#operation/generateToken)). This needs an IMS token from someone in the AEM administrators product profile for the environment. The CLI sends the token in the `X-Adobe-Subject-Token` request header. The image route returns 404 if you add `?token=` to the URL, so it never does. When printing a URL, it writes the header line to stderr.
+Generate a signed, time-limited token for a user ([`generateToken`](https://developer.adobe.com/experience-cloud/experience-manager-apis/api/stable/assets/delivery/#operation/generateToken)). This needs an IMS token from someone in the AEM administrators product profile for the environment.
+
+The CLI adds the token to the delivery URL as `?token=sd:<token>`. The `sd:` prefix is required, and image routes ignore the `X-Adobe-Subject-Token` header. Anyone holding the URL can use it until the token expires, so keep `--valid-for` short and don't log it. The CLI redacts it from its own error messages.
+
+IMS groups must be written as `<orgId>:<groupId>`, for example `0123456789ABCDEF@AdobeOrg:123456`. A bare group ID matches no access rule.
 
 ```bash
 # Token restricted to one asset, issued for a specific user
 npx aemdm token generate \
   --asset-id urn:aaid:aem:1234 \
-  --subject-id user123 --username jane --group red-team \
+  --subject-id user123 --username jane --group 0123456789ABCDEF@AdobeOrg:123456 \
   --attribute department=Engineering \
   --valid-for 900 --json
 

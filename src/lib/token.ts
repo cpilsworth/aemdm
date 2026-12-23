@@ -76,7 +76,9 @@ export function buildTokenRequest(options: TokenOptions): TokenRequest {
     body.subjectAttributes = {
       id: options.subjectId,
       ...(options.username !== undefined ? { username: options.username } : {}),
-      ...(groups.length > 0 ? { groups } : {}),
+      // Always sent: delivery refuses a token issued without a groups array,
+      // even for public assets.
+      groups,
       ...(additionalAttributes ? { additionalAttributes } : {}),
     };
   }
@@ -109,4 +111,8 @@ export async function generateToken(
   });
 }
 
-export const SUBJECT_TOKEN_HEADER = "X-Adobe-Subject-Token";
+// ABAC rules match IMS groups as `<IMS org ID>:<group ID>`, so a bare numeric
+// ID matches nothing. Custom identity provider groups may take any form.
+export function bareImsGroupIds(groups: string[] = []): string[] {
+  return groups.filter((group) => /^\d+$/.test(group));
+}
