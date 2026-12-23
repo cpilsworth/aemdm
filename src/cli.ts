@@ -746,25 +746,30 @@ Use aemdm to work with Adobe Dynamic Media with OpenAPI assets from the command 
 
 Core commands:
 - aemdm asset get <assetId>
+- aemdm token generate
 - aemdm search
 
 Bucket configuration (pick one):
 - --bucket delivery-p123-e456.adobeaemcloud.com  (per-command flag)
 - AEMDM_BUCKET environment variable
 - Save a default: aemdm --bucket delivery-p123-e456.adobeaemcloud.com
-  This writes to ~/.aemdm/config.json and is used when no flag or env var is set.
+  This writes to ~/.config/aemdm/config.json by default and is used when no flag or env var is set.
+  AEMDM_CONFIG_PATH or XDG_CONFIG_HOME can override the config location.
 
 Authentication:
 - asset get is anonymous by default. It only sends an IMS token with --auth
   (uses AEMDM_IMS_TOKEN or the saved profile token) or --ims-token <token>.
 - Public asset URLs and basic metadata (HEAD-based) require no authentication.
-- Full metadata, restricted assets, token generation, and search need an IMS token (pick one):
+- Full metadata, token generation, and search need an IMS token (pick one):
   1. --ims-token <token>  (per-command flag)
   2. AEMDM_IMS_TOKEN environment variable
   3. Save a default: aemdm --ims-token <token>
-     This writes the token to ~/.aemdm/config.json for reuse.
+     This writes the token to the profile config file for reuse.
+- Restricted binary delivery needs either an authorized IMS token or a delivery token.
+  Use --auth / --ims-token for the IMS token, or --token for a delivery token.
 - Both bucket and token can be saved together: aemdm --bucket <host> --ims-token <token>
-- Search also requires an Adobe API key via --api-key <key> or AEMDM_API_KEY.
+- Search uses the default API key asset_search_service; override it with --api-key <key>
+  or AEMDM_API_KEY if needed.
 
 URL format:
 - Images: https://<bucket>/adobe/assets/<assetId>/as/<seoName>.<format>
@@ -774,9 +779,12 @@ URL format:
 - Use --seo-name to set a custom SEO-friendly name segment.
 
 Route detection:
-- With --auth or --ims-token, asset get auto-detects the MIME type via the metadata endpoint.
-  Images get the /as/<seoName>.<format> route; documents/video get /original/as/<seoName>.
-- When unauthenticated, you must specify --format (for images) or --original (for documents).
+- When printing a URL with no format, original route, or MIME type, --auth or --ims-token
+  auto-detects the MIME type via metadata. Unauthenticated URL requests need --format,
+  --original, or --mime-type.
+- For --binary, specify --format, --original, or --mime-type to choose the route;
+  without them the CLI uses the image route with the default PNG format.
+- Images use /as/<seoName>.<format>; documents/video use /original/as/<seoName>.
 - Use --mime-type <type> to skip the metadata lookup when you already know the type
   (e.g. from a prior search result's dc:format field).
 - search --first-url auto-detects using the dc:format from the search hit (no extra call).
@@ -790,7 +798,7 @@ Important defaults:
 - search --json prints the raw search response.
 
 Asset URL examples:
-- aemdm asset get urn:aaid:aem:1234 --bucket delivery-p123-e456.adobeaemcloud.com
+- aemdm asset get urn:aaid:aem:1234 --bucket delivery-p123-e456.adobeaemcloud.com --format png
 - aemdm asset get urn:aaid:aem:1234 --format webp --size 1200x800 --quality 75
 - aemdm asset get urn:aaid:aem:1234 --original --binary --output ./asset.bin
 - aemdm asset get urn:aaid:aem:1234 --metadata
@@ -798,15 +806,19 @@ Asset URL examples:
 - aemdm asset get urn:aaid:aem:1234 --mime-type application/pdf
 
 Delivery tokens (for restricted assets, on behalf of a user):
-- aemdm token generate --asset-id urn:aaid:aem:1234 --subject-id user123 --group team-a
+- aemdm token generate --asset-id urn:aaid:aem:1234 --subject-id user123 --group 0123456789ABCDEF@AdobeOrg:123456
 - aemdm token generate --subject-id user123 --json --valid-for 900   (repository-wide token)
 - aemdm asset get urn:aaid:aem:1234 --format webp --auth --generate-token --subject-id user123
 - aemdm asset get urn:aaid:aem:1234 --format webp --token <token>
 - Token generation needs an IMS token for an AEM administrator.
-- IMS groups must be written as <orgId>:<groupId>, e.g. --group 0123456789ABCDEF@AdobeOrg:123456.
-- The token is added to the URL as ?token=sd:<token>. Anyone holding that URL can use it
-  until it expires, so keep --valid-for short and do not log it.
-- --subject-id is required by the token service.
+- --subject-id is required; --group and --attribute key=value can be repeated.
+- IMS groups must be written as <orgId>:<groupId>; omit --group for a subject with no groups.
+- --asset-id limits token scope (repeatable, max 10); without it, the token is repository-wide.
+  asset get --generate-token always scopes the token to that asset.
+- --valid-for is 1-3599 seconds (default 300). The token is added to the URL as
+  ?token=sd:<token> (URL-encoded). Anyone holding the URL can use it until it expires;
+  keep its validity short and do not log it. CLI error messages redact the URL token.
+- --token and --generate-token cannot be combined with each other or with --metadata.
 
 Search examples:
 - aemdm search --text "hero banner"

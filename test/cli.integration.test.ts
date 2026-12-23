@@ -167,10 +167,43 @@ describe("cli integration", () => {
     expect(exitCode).toBe(0);
     expect(stdout.toString()).toContain("Purpose:");
     expect(stdout.toString()).toContain("aemdm asset get <assetId>");
+    expect(stdout.toString()).toContain("aemdm token generate");
+    expect(stdout.toString()).toContain("~/.config/aemdm/config.json");
+    expect(stdout.toString()).toContain("Search uses the default API key asset_search_service");
+    expect(stdout.toString()).toContain("Restricted binary delivery needs either an authorized IMS token or a delivery token.");
+    expect(stdout.toString()).toContain("--valid-for is 1-3599 seconds (default 300)");
+    expect(stdout.toString()).toContain("?token=sd:<token> (URL-encoded)");
+    expect(stdout.toString()).toContain("--token and --generate-token cannot be combined with each other or with --metadata.");
     expect(stdout.toString()).toContain("LLM usage guidance:");
     expect(stdout.toString()).toContain("There is no --query flag on aemdm search.");
     expect(stdout.toString()).toContain('aemdm search --text "hero images" --json');
     expect(stderr.toString()).toBe("");
+  });
+
+  test("delivery-token skill example sends a qualified IMS group", async () => {
+    const skill = new MemoryStream();
+    await runCli(["--skill"], {
+      env, stdout: skill as never, stderr: new MemoryStream() as never, fetchImpl: vi.fn(),
+    });
+    const example = skill.toString().split("\n")
+      .find((line) => line.startsWith("- aemdm token generate --asset-id "));
+    expect(example).toBeDefined();
+
+    const fetchImpl = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ token: "test-delivery-token" }), { status: 200 }),
+    );
+    const stderr = new MemoryStream();
+    const exitCode = await runCli(example!.trim().split(/\s+/).slice(2), {
+      env, stdout: new MemoryStream() as never, stderr: stderr as never, fetchImpl,
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stderr.toString()).toBe("");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toMatchObject({
+      assetIds: ["urn:aaid:aem:1234"],
+      subjectAttributes: { id: "user123", groups: ["0123456789ABCDEF@AdobeOrg:123456"] },
+    });
   });
 
   test("prints help with a zero exit code", async () => {
